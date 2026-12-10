@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       openssl_version:
-        description: 'Phiên bản OpenSSL (3.5.10 LTS hoặc 4.1.1)'
+        description: 'Phiên bản OpenSSL'
         required: true
-        default: '3.5.10'
+        default: '4.1.1'
       curl_version:
         description: 'Phiên bản cURL'
         required: true
