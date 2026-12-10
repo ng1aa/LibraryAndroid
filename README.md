@@ -1,2 +1,6 @@
-Auto Build Lib.a Android
+Auto Build Lib.a for Android
+
+libcurl.a
+libssl.a
+libcryto.a
 

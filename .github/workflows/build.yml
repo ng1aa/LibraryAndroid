@@ -94,10 +94,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v-${{ inputs.curl_version }}-${{ inputs.openssl_version }}
-          name: Build thư viện tĩnh - cURL ${{ inputs.curl_version }} + OpenSSL ${{ inputs.openssl_version }} (All ABIs)
+          name: Build library - cURL ${{ inputs.curl_version }} + OpenSSL ${{ inputs.openssl_version }}
           files: artifacts/*.tar.gz
           body: |
-            Thư viện tĩnh cURL **${{ inputs.curl_version }}** + OpenSSL **${{ inputs.openssl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os`, tắt `asm`):
+            Library cURL **${{ inputs.curl_version }}** + OpenSSL **${{ inputs.openssl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os`, tắt `asm`):
             - `arm64-v8a` (API ${{ inputs.android_api }})
             - `armeabi-v7a` (API ${{ inputs.android_api }})
             - `x86` (API ${{ inputs.android_api }})
