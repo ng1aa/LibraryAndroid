@@ -1,16 +1,16 @@
-name: Build thư viện tĩnh
+name: Build Library
 
 on:
   workflow_dispatch:
     inputs:
-      openssl_version:
-        description: 'Phiên bản OpenSSL'
-        required: true
-        default: '4.1.1'
       curl_version:
         description: 'Phiên bản cURL'
         required: true
         default: '8.24.0'
+      openssl_version:
+        description: 'Phiên bản OpenSSL'
+        required: true
+        default: '4.1.1'
       android_api:
         description: 'Android API Level (riscv64 tự động dùng >= 35)'
         required: true
@@ -50,19 +50,19 @@ jobs:
           aria2c -x 8 -s 8 -o android-ndk-${{ env.ANDROID_NDK }}.zip https://dl.google.com/android/repository/android-ndk-${{ env.ANDROID_NDK }}-linux.zip
           unzip -q android-ndk-${{ env.ANDROID_NDK }}.zip
 
-      - name: Download OpenSSL & cURL
+      - name: Download cURL & OpenSSL
         run: |
-          aria2c -x 8 -s 8 -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-${{ inputs.openssl_version }}/openssl-${{ inputs.openssl_version }}.tar.gz
           aria2c -x 8 -s 8 -o curl.tar.gz https://curl.se/download/curl-${{ inputs.curl_version }}.tar.gz
-          tar -zxf openssl.tar.gz
+          aria2c -x 8 -s 8 -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-${{ inputs.openssl_version }}/openssl-${{ inputs.openssl_version }}.tar.gz
           tar -zxf curl.tar.gz
+          tar -zxf openssl.tar.gz
 
-      - name: Compile OpenSSL + cURL (${{ matrix.abi }})
+      - name: Compile cURL + OpenSSL (${{ matrix.abi }})
         run: |
           chmod +x ./build.sh
-          bash ./build.sh ${{ inputs.android_api }} ${{ matrix.abi }} ${{ inputs.openssl_version }} ${{ inputs.curl_version }} ${{ env.ANDROID_NDK }}
+          bash ./build.sh ${{ inputs.android_api }} ${{ matrix.abi }} ${{ inputs.curl_version }} ${{ inputs.openssl_version }} ${{ env.ANDROID_NDK }}
           mkdir -p dist
-          tar -zcf dist/Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_${{ matrix.abi }}.tar.gz Network
+          tar -zcf dist/Library_Curl_${{ inputs.curl_version }}_OpenSSL_${{ inputs.openssl_version }}_${{ matrix.abi }}.tar.gz Library
 
       - name: Upload Artifact (${{ matrix.abi }})
         uses: actions/upload-artifact@v4
@@ -88,19 +88,19 @@ jobs:
           for f in artifacts/*.tar.gz; do
             tar -zxf "$f" -C merged_all
           done
-          tar -zcf artifacts/Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_ALL.tar.gz -C merged_all Network
+          tar -zcf artifacts/Library_Curl_${{ inputs.curl_version }}_OpenSSL_${{ inputs.openssl_version }}_ALL.tar.gz -C merged_all Library
 
       - name: Upload to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v-${{ inputs.openssl_version }}-${{ inputs.curl_version }}
-          name: Build thư viện tĩnh - OpenSSL ${{ inputs.openssl_version }} + cURL ${{ inputs.curl_version }} (All ABIs)
+          tag_name: v-${{ inputs.curl_version }}-${{ inputs.openssl_version }}
+          name: Build thư viện tĩnh - cURL ${{ inputs.curl_version }} + OpenSSL ${{ inputs.openssl_version }} (All ABIs)
           files: artifacts/*.tar.gz
           body: |
-            Thư viện tĩnh OpenSSL **${{ inputs.openssl_version }}** + cURL **${{ inputs.curl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os`, tắt `asm`):
+            Thư viện tĩnh cURL **${{ inputs.curl_version }}** + OpenSSL **${{ inputs.openssl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os`, tắt `asm`):
             - `arm64-v8a` (API ${{ inputs.android_api }})
             - `armeabi-v7a` (API ${{ inputs.android_api }})
             - `x86` (API ${{ inputs.android_api }})
             - `x86_64` (API ${{ inputs.android_api }})
             - `riscv64` (API >= 35)
-            - Gói `*_ALL.tar.gz` bao gồm toàn bộ 5 kiến trúc trên.
+            - Gói `*_ALL.tar.gz` bao gồm toàn bộ 5 kiến trúc trong thư mục `Library/`.

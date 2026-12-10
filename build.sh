@@ -4,19 +4,19 @@ WORK_PATH=$(cd "$(dirname "$0")"; pwd)
 
 ANDROID_TARGET_API=${1:-28}
 ANDROID_TARGET_ABI=${2:-arm64-v8a}
-OPENSSL_VERSION=${3:-3.5.10}
-CURL_VERSION=${4:-8.24.0}
+CURL_VERSION=${3:-8.24.0}
+OPENSSL_VERSION=${4:-4.1.1}
 ANDROID_NDK_VERSION=${5:-r30}
 
 ANDROID_NDK_PATH=${WORK_PATH}/android-ndk-${ANDROID_NDK_VERSION}
-OPENSSL_SRC=${WORK_PATH}/openssl-${OPENSSL_VERSION}
 CURL_SRC=${WORK_PATH}/curl-${CURL_VERSION}
+OPENSSL_SRC=${WORK_PATH}/openssl-${OPENSSL_VERSION}
 
-OPENSSL_BUILD=${WORK_PATH}/build_openssl_${ANDROID_TARGET_ABI}
 CURL_BUILD=${WORK_PATH}/build_curl_${ANDROID_TARGET_ABI}
-OPENSSL_OUT=${WORK_PATH}/out_openssl_${ANDROID_TARGET_ABI}
+OPENSSL_BUILD=${WORK_PATH}/build_openssl_${ANDROID_TARGET_ABI}
 CURL_OUT=${WORK_PATH}/out_curl_${ANDROID_TARGET_ABI}
-PACKAGE_DIR=${WORK_PATH}/Network
+OPENSSL_OUT=${WORK_PATH}/out_openssl_${ANDROID_TARGET_ABI}
+PACKAGE_DIR=${WORK_PATH}/Library
 
 TOOLCHAIN=${ANDROID_NDK_PATH}/toolchains/llvm/prebuilt/linux-x86_64
 export PATH=${TOOLCHAIN}/bin:$PATH
@@ -25,33 +25,33 @@ EFFECTIVE_API=${ANDROID_TARGET_API}
 
 case "${ANDROID_TARGET_ABI}" in
     arm64-v8a)
-        OPENSSL_TARGET="android-arm64"
         CURL_HOST="aarch64-linux-android"
         CLANG_PREFIX="aarch64-linux-android${EFFECTIVE_API}"
+        OPENSSL_TARGET="android-arm64"
         ;;
     armeabi-v7a)
-        OPENSSL_TARGET="android-arm"
         CURL_HOST="armv7a-linux-androideabi"
         CLANG_PREFIX="armv7a-linux-androideabi${EFFECTIVE_API}"
+        OPENSSL_TARGET="android-arm"
         ;;
     x86)
-        OPENSSL_TARGET="android-x86"
         CURL_HOST="i686-linux-android"
         CLANG_PREFIX="i686-linux-android${EFFECTIVE_API}"
+        OPENSSL_TARGET="android-x86"
         ;;
     x86_64)
-        OPENSSL_TARGET="android-x86_64"
         CURL_HOST="x86_64-linux-android"
         CLANG_PREFIX="x86_64-linux-android${EFFECTIVE_API}"
+        OPENSSL_TARGET="android-x86_64"
         ;;
     riscv64)
         # NDK r30 hỗ trợ riscv64 tối thiểu từ API 35
         if [ "${EFFECTIVE_API}" -lt 35 ]; then
             EFFECTIVE_API=35
         fi
-        OPENSSL_TARGET="android-riscv64"
         CURL_HOST="riscv64-linux-android"
         CLANG_PREFIX="riscv64-linux-android${EFFECTIVE_API}"
+        OPENSSL_TARGET="android-riscv64"
         ;;
     *)
         echo "Kiến trúc không được hỗ trợ: ${ANDROID_TARGET_ABI}"
@@ -59,7 +59,7 @@ case "${ANDROID_TARGET_ABI}" in
         ;;
 esac
 
-# 1. BUILD OPENSSL (STATIC, NO-ASM, -Os)
+# 1. BUILD OPENSSL TRƯỚC ĐỂ CUNG CẤP HEADER & LIB CHO CURL
 echo "=== Building OpenSSL ${OPENSSL_VERSION} [${ANDROID_TARGET_ABI} - API ${EFFECTIVE_API}] ==="
 rm -rf ${OPENSSL_BUILD} ${OPENSSL_OUT}
 mkdir -p ${OPENSSL_BUILD} ${OPENSSL_OUT}
@@ -129,16 +129,16 @@ ${CURL_SRC}/configure \
 make -j$(nproc)
 make install
 
-# 3. ĐÓNG GÓI THEO TỪNG KIẾN TRÚC ABI
-mkdir -p ${PACKAGE_DIR}/openssl/${ANDROID_TARGET_ABI}/lib ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/lib
+# 3. ĐÓNG GÓI THEO TỪNG KIẾN TRÚC ABI (CURL TRƯỚC, OPENSSL SAU)
+mkdir -p ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/lib ${PACKAGE_DIR}/openssl/${ANDROID_TARGET_ABI}/lib
+
+cp -r ${CURL_OUT}/include ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/
+cp ${CURL_OUT}/lib/libcurl.a ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/lib/
 
 cp -r ${OPENSSL_OUT}/include ${PACKAGE_DIR}/openssl/${ANDROID_TARGET_ABI}/
 cp ${OPENSSL_OUT}/lib/libssl.a ${PACKAGE_DIR}/openssl/${ANDROID_TARGET_ABI}/lib/
 cp ${OPENSSL_OUT}/lib/libcrypto.a ${PACKAGE_DIR}/openssl/${ANDROID_TARGET_ABI}/lib/
 
-cp -r ${CURL_OUT}/include ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/
-cp ${CURL_OUT}/lib/libcurl.a ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/lib/
-
-rm -rf ${OPENSSL_BUILD} ${CURL_BUILD} ${OPENSSL_OUT} ${CURL_OUT}
+rm -rf ${CURL_BUILD} ${OPENSSL_BUILD} ${CURL_OUT} ${OPENSSL_OUT}
 
 echo "Done! Output ready in ${PACKAGE_DIR} for ${ANDROID_TARGET_ABI}"
