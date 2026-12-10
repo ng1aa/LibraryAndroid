@@ -1,18 +1,18 @@
-name: Build OpenSSL & cURL for Android (arm64-v8a)
+name: Build thư viện tĩnh
 
 on:
   workflow_dispatch:
     inputs:
       openssl_version:
-        description: 'Phiên bản OpenSSL'
+        description: 'Phiên bản OpenSSL (3.5.10 LTS hoặc 4.1.1)'
         required: true
-        default: '4.1.0'
+        default: '3.5.10'
       curl_version:
         description: 'Phiên bản cURL'
         required: true
         default: '8.24.0'
       android_api:
-        description: 'Android API Level'
+        description: 'Android API Level (riscv64 tự động dùng >= 35)'
         required: true
         default: '28'
 
@@ -21,11 +21,20 @@ permissions:
 
 env:
   ANDROID_NDK: r30
-  ANDROID_ABI: arm64-v8a
 
 jobs:
   build:
+    name: Build (${{ matrix.abi }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi:
+          - arm64-v8a
+          - armeabi-v7a
+          - x86
+          - x86_64
+          - riscv64
 
     steps:
       - name: Checkout
@@ -48,15 +57,50 @@ jobs:
           tar -zxf openssl.tar.gz
           tar -zxf curl.tar.gz
 
-      - name: Compile OpenSSL + cURL
+      - name: Compile OpenSSL + cURL (${{ matrix.abi }})
         run: |
-          chmod +x ./build_openssl_curl.sh
-          bash ./build_openssl_curl.sh ${{ inputs.android_api }} ${{ env.ANDROID_ABI }} ${{ inputs.openssl_version }} ${{ inputs.curl_version }} ${{ env.ANDROID_NDK }}
-          tar -zcf Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_${{ env.ANDROID_ABI }}.tar.gz Network
+          chmod +x ./build.sh
+          bash ./build.sh ${{ inputs.android_api }} ${{ matrix.abi }} ${{ inputs.openssl_version }} ${{ inputs.curl_version }} ${{ env.ANDROID_NDK }}
+          mkdir -p dist
+          tar -zcf dist/Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_${{ matrix.abi }}.tar.gz Network
+
+      - name: Upload Artifact (${{ matrix.abi }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.abi }}
+          path: dist/*.tar.gz
+
+  release:
+    name: Đóng gói & Phát hành Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all ABI artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Gộp gói tổng hợp ALL ABIs
+        run: |
+          mkdir -p merged_all
+          for f in artifacts/*.tar.gz; do
+            tar -zxf "$f" -C merged_all
+          done
+          tar -zcf artifacts/Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_ALL.tar.gz -C merged_all Network
 
       - name: Upload to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v-${{ inputs.openssl_version }}-${{ inputs.curl_version }}
-          name: OpenSSL ${{ inputs.openssl_version }} + cURL ${{ inputs.curl_version }} (arm64-v8a)
-          files: Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_${{ env.ANDROID_ABI }}.tar.gz
+          name: Build thư viện tĩnh - OpenSSL ${{ inputs.openssl_version }} + cURL ${{ inputs.curl_version }} (All ABIs)
+          files: artifacts/*.tar.gz
+          body: |
+            Thư viện tĩnh OpenSSL **${{ inputs.openssl_version }}** + cURL **${{ inputs.curl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os`, tắt `asm`):
+            - `arm64-v8a` (API ${{ inputs.android_api }})
+            - `armeabi-v7a` (API ${{ inputs.android_api }})
+            - `x86` (API ${{ inputs.android_api }})
+            - `x86_64` (API ${{ inputs.android_api }})
+            - `riscv64` (API >= 35)
+            - Gói `*_ALL.tar.gz` bao gồm toàn bộ 5 kiến trúc trên.
