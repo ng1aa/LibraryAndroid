@@ -1,0 +1,62 @@
+name: Build OpenSSL & cURL for Android (arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      openssl_version:
+        description: 'Phiên bản OpenSSL'
+        required: true
+        default: '4.1.0'
+      curl_version:
+        description: 'Phiên bản cURL'
+        required: true
+        default: '8.24.0'
+      android_api:
+        description: 'Android API Level'
+        required: true
+        default: '28'
+
+permissions:
+  contents: write
+
+env:
+  ANDROID_NDK: r30
+  ANDROID_ABI: arm64-v8a
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2 autoconf automake libtool make perl pkg-config
+
+      - name: Download Android NDK r30
+        run: |
+          aria2c -x 8 -s 8 -o android-ndk-${{ env.ANDROID_NDK }}.zip https://dl.google.com/android/repository/android-ndk-${{ env.ANDROID_NDK }}-linux.zip
+          unzip -q android-ndk-${{ env.ANDROID_NDK }}.zip
+
+      - name: Download OpenSSL & cURL
+        run: |
+          aria2c -x 8 -s 8 -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-${{ inputs.openssl_version }}/openssl-${{ inputs.openssl_version }}.tar.gz
+          aria2c -x 8 -s 8 -o curl.tar.gz https://curl.se/download/curl-${{ inputs.curl_version }}.tar.gz
+          tar -zxf openssl.tar.gz
+          tar -zxf curl.tar.gz
+
+      - name: Compile OpenSSL + cURL
+        run: |
+          chmod +x ./build_openssl_curl.sh
+          bash ./build_openssl_curl.sh ${{ inputs.android_api }} ${{ env.ANDROID_ABI }} ${{ inputs.openssl_version }} ${{ inputs.curl_version }} ${{ env.ANDROID_NDK }}
+          tar -zcf Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_${{ env.ANDROID_ABI }}.tar.gz Network
+
+      - name: Upload to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v-${{ inputs.openssl_version }}-${{ inputs.curl_version }}
+          name: OpenSSL ${{ inputs.openssl_version }} + cURL ${{ inputs.curl_version }} (arm64-v8a)
+          files: Network_OpenSSL_${{ inputs.openssl_version }}_Curl_${{ inputs.curl_version }}_${{ env.ANDROID_ABI }}.tar.gz
