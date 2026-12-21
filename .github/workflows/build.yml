@@ -21,6 +21,9 @@ permissions:
 
 env:
   ANDROID_NDK: r30
+  # Để trống khi dùng NDK gốc. Khi chuyển sang Clang/NDK có pass mã hóa chuỗi,
+  # chỉ truyền cờ string encryption (tránh CFF/BCF), ví dụ: '-mllvm -sobf' hoặc '-fpass-plugin=/path/pass.so'
+  OBF_CFLAGS: ''
 
 jobs:
   build:
@@ -45,7 +48,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq aria2 autoconf automake libtool make perl pkg-config
 
-      - name: Download Android NDK r30
+      - name: Download Android NDK ${{ env.ANDROID_NDK }}
         run: |
           aria2c -x 8 -s 8 -o android-ndk-${{ env.ANDROID_NDK }}.zip https://dl.google.com/android/repository/android-ndk-${{ env.ANDROID_NDK }}-linux.zip
           unzip -q android-ndk-${{ env.ANDROID_NDK }}.zip
@@ -58,11 +61,29 @@ jobs:
           tar -zxf openssl.tar.gz
 
       - name: Compile cURL + OpenSSL (${{ matrix.abi }})
+        env:
+          OBF_CFLAGS: ${{ env.OBF_CFLAGS }}
         run: |
           chmod +x ./build.sh
-          bash ./build.sh ${{ inputs.android_api }} ${{ matrix.abi }} ${{ inputs.curl_version }} ${{ inputs.openssl_version }} ${{ env.ANDROID_NDK }}
+          bash ./build.sh "${{ inputs.android_api }}" "${{ matrix.abi }}" "${{ inputs.curl_version }}" "${{ inputs.openssl_version }}" "${{ env.ANDROID_NDK }}"
           mkdir -p dist
-          tar -zcf dist/Library_Curl_${{ inputs.curl_version }}_OpenSSL_${{ inputs.openssl_version }}_${{ matrix.abi }}.tar.gz Library
+          tar -zcf "dist/Library_Curl_${{ inputs.curl_version }}_OpenSSL_${{ inputs.openssl_version }}_${{ matrix.abi }}.tar.gz" Library
+
+      - name: Verify stripped strings & visibility (${{ matrix.abi }})
+        run: |
+          export PATH="$PWD/android-ndk-${{ env.ANDROID_NDK }}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          for lib in \
+            "Library/curl/${{ matrix.abi }}/lib/libcurl.a" \
+            "Library/openssl/${{ matrix.abi }}/lib/libssl.a" \
+            "Library/openssl/${{ matrix.abi }}/lib/libcrypto.a"; do
+            echo "=== $lib ==="
+            echo -n "DEFAULT global funcs: "
+            llvm-readelf -sW "$lib" | awk '$4 == "FUNC" && $5 == "GLOBAL" && $6 == "DEFAULT" {c++} END {print c+0}'
+            echo -n "HIDDEN global funcs:  "
+            llvm-readelf -sW "$lib" | awk '$4 == "FUNC" && $5 == "GLOBAL" && $6 == "HIDDEN" {c++} END {print c+0}'
+            echo "Sample matched strings (tối đa 15 dòng):"
+            llvm-strings "$lib" | grep -iE "ssl/|crypto/evp|EVP_|curl_easy|Couldn't resolve" | head -n 15 || true
+          done
 
       - name: Upload Artifact (${{ matrix.abi }})
         uses: actions/upload-artifact@v4
@@ -88,7 +109,7 @@ jobs:
           for f in artifacts/*.tar.gz; do
             tar -zxf "$f" -C merged_all
           done
-          tar -zcf artifacts/Library_Curl_${{ inputs.curl_version }}_OpenSSL_${{ inputs.openssl_version }}_ALL.tar.gz -C merged_all Library
+          tar -zcf "artifacts/Library_Curl_${{ inputs.curl_version }}_OpenSSL_${{ inputs.openssl_version }}_ALL.tar.gz" -C merged_all Library
 
       - name: Upload to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -97,7 +118,7 @@ jobs:
           name: Build library - cURL ${{ inputs.curl_version }} + OpenSSL ${{ inputs.openssl_version }}
           files: artifacts/*.tar.gz
           body: |
-            Library cURL **${{ inputs.curl_version }}** + OpenSSL **${{ inputs.openssl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os`, tắt `asm`):
+            Library cURL **${{ inputs.curl_version }}** + OpenSSL **${{ inputs.openssl_version }}** biên dịch bằng Android NDK **${{ env.ANDROID_NDK }}** (`-static -fPIC -Os -fvisibility=hidden -ffunction-sections -fdata-sections -fno-ident`, tắt `asm`, `err`, `filenames` của OpenSSL và `verbose`/`debug` của cURL, `--strip-debug` trên `.a`):
             - `arm64-v8a` (API ${{ inputs.android_api }})
             - `armeabi-v7a` (API ${{ inputs.android_api }})
             - `x86` (API ${{ inputs.android_api }})

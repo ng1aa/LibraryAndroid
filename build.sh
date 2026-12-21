@@ -7,6 +7,8 @@ ANDROID_TARGET_ABI=${2:-arm64-v8a}
 CURL_VERSION=${3:-8.24.0}
 OPENSSL_VERSION=${4:-4.1.1}
 ANDROID_NDK_VERSION=${5:-r30}
+# Tùy chọn: truyền cờ string-encryption từ toolchain OLLVM/Clang plugin qua env
+OBF_CFLAGS="${OBF_CFLAGS:-}"
 
 ANDROID_NDK_PATH=${WORK_PATH}/android-ndk-${ANDROID_NDK_VERSION}
 CURL_SRC=${WORK_PATH}/curl-${CURL_VERSION}
@@ -59,6 +61,9 @@ case "${ANDROID_TARGET_ABI}" in
         ;;
 esac
 
+# Cờ chung: ẩn symbol mặc định + tách section để --gc-sections lọc rác + bỏ chuỗi compiler (.comment)
+COMMON_FLAGS="-fPIC -Os -fvisibility=hidden -ffunction-sections -fdata-sections -fno-ident${OBF_CFLAGS:+ ${OBF_CFLAGS}}"
+
 # 1. BUILD OPENSSL TRƯỚC ĐỂ CUNG CẤP HEADER & LIB CHO CURL
 echo "=== Building OpenSSL ${OPENSSL_VERSION} [${ANDROID_TARGET_ABI} - API ${EFFECTIVE_API}] ==="
 rm -rf ${OPENSSL_BUILD} ${OPENSSL_OUT}
@@ -66,13 +71,14 @@ mkdir -p ${OPENSSL_BUILD} ${OPENSSL_OUT}
 cd ${OPENSSL_BUILD}
 
 export ANDROID_NDK_ROOT=${ANDROID_NDK_PATH}
-export CXXFLAGS="-fPIC -Os"
-export CPPFLAGS="-DANDROID -fPIC -Os"
+export CPPFLAGS="-DANDROID"
+export CFLAGS="${COMMON_FLAGS}"
+export CXXFLAGS="${COMMON_FLAGS}"
 
 ${OPENSSL_SRC}/Configure ${OPENSSL_TARGET} \
     -D__ANDROID_API__=${EFFECTIVE_API} \
     -static \
-    no-apps no-asm no-docs no-engine no-gost no-legacy no-shared no-ssl no-tests no-zlib \
+    no-apps no-asm no-docs no-engine no-err no-filenames no-gost no-legacy no-shared no-ssl no-tests no-zlib \
     --prefix=${OPENSSL_OUT}
 
 make -j$(nproc)
@@ -100,6 +106,12 @@ ${CURL_SRC}/configure \
     --enable-static \
     --with-openssl=${OPENSSL_OUT} \
     --with-zlib \
+    --disable-debug \
+    --disable-curldebug \
+    --disable-verbose \
+    --disable-progress-meter \
+    --disable-ftp \
+    --disable-file \
     --disable-ldap \
     --disable-ldaps \
     --disable-rtsp \
@@ -121,15 +133,21 @@ ${CURL_SRC}/configure \
     --without-zstd \
     --without-nghttp2 \
     --without-librtmp \
-    CPPFLAGS="-I${OPENSSL_OUT}/include -DANDROID -fPIC -Os" \
-    CFLAGS="-fPIC -Os" \
+    CPPFLAGS="-I${OPENSSL_OUT}/include -DANDROID" \
+    CFLAGS="${COMMON_FLAGS}" \
     LDFLAGS="-L${OPENSSL_OUT}/lib" \
     LIBS="-ldl -lz"
 
 make -j$(nproc)
 make install
 
-# 3. ĐÓNG GÓI THEO TỪNG KIẾN TRÚC ABI (CURL TRƯỚC, OPENSSL SAU)
+# 3. DỌN DEBUG INFO TRÊN FILE .a (TUYỆT ĐỐI KHÔNG DÙNG --strip-all VÌ SẼ HỎNG LINK)
+llvm-strip --strip-debug \
+    "${CURL_OUT}/lib/libcurl.a" \
+    "${OPENSSL_OUT}/lib/libssl.a" \
+    "${OPENSSL_OUT}/lib/libcrypto.a"
+
+# 4. ĐÓNG GÓI THEO TỪNG KIẾN TRÚC ABI (CURL TRƯỚC, OPENSSL SAU)
 mkdir -p ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/lib ${PACKAGE_DIR}/openssl/${ANDROID_TARGET_ABI}/lib
 
 cp -r ${CURL_OUT}/include ${PACKAGE_DIR}/curl/${ANDROID_TARGET_ABI}/
