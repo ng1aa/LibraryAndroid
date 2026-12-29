@@ -1,0 +1,142 @@
+name: Build OpenSSL 1.1.1l ARM64 (.so)
+
+on:
+  workflow_dispatch:
+    inputs:
+      openssl_version:
+        description: 'Phiên bản OpenSSL'
+        required: true
+        default: '1.1.1l'
+      openssl_tag:
+        description: 'Git tag OpenSSL tương ứng'
+        required: true
+        default: 'OpenSSL_1_1_1l'
+      android_api:
+        description: 'Android API Level (arm64-v8a tối thiểu 21)'
+        required: true
+        default: '21'
+      android_ndk:
+        description: 'Phiên bản NDK tải thêm (để trống = dùng NDK có sẵn trên runner; vd: r23b, r25c, r30)'
+        required: false
+        default: ''
+      opt_level:
+        description: 'Mức tối ưu compiler để khớp gần libtarget.so'
+        required: false
+        type: choice
+        options:
+          - -O2
+          - -O3
+          - -Os
+        default: -O2
+      disable_asm:
+        description: 'Tắt assembly (no-asm) nếu libtarget.so build không kèm asm'
+        required: false
+        type: boolean
+        default: false
+      create_release:
+        description: 'Tự tạo GitHub Release (cần bật Read & write permissions cho Actions)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm64:
+    name: Build OpenSSL 1.1.1l (arm64-v8a .so)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2 file git make perl unzip
+
+      - name: Prepare Android NDK
+        id: ndk
+        run: |
+          if [ -n "${{ inputs.android_ndk }}" ]; then
+            NDK_VER="${{ inputs.android_ndk }}"
+            echo "Downloading Android NDK ${NDK_VER}..."
+            ZIP_NAME="android-ndk-${NDK_VER}-linux.zip"
+            URL="https://dl.google.com/android/repository/${ZIP_NAME}"
+            if ! aria2c -x 8 -s 8 -o "${ZIP_NAME}" "${URL}"; then
+              echo "Fallback sang định dạng tên gói NDK cũ (-linux-x86_64.zip)..."
+              ZIP_NAME="android-ndk-${NDK_VER}-linux-x86_64.zip"
+              URL="https://dl.google.com/android/repository/${ZIP_NAME}"
+              aria2c -x 8 -s 8 -o "${ZIP_NAME}" "${URL}"
+            fi
+            unzip -q "${ZIP_NAME}"
+            NDK_PATH="${PWD}/android-ndk-${NDK_VER}"
+          else
+            NDK_PATH="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}}"
+            if [ -z "${NDK_PATH}" ] || [ ! -d "${NDK_PATH}" ]; then
+              NDK_PATH="$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)"
+            fi
+            echo "Using preinstalled NDK: ${NDK_PATH}"
+          fi
+          echo "path=${NDK_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Download OpenSSL ${{ inputs.openssl_version }} (${{ inputs.openssl_tag }})
+        run: |
+          rm -rf "openssl-${{ inputs.openssl_version }}"
+          git clone --depth 1 --branch "${{ inputs.openssl_tag }}" \
+            https://github.com/openssl/openssl.git \
+            "openssl-${{ inputs.openssl_version }}"
+
+      - name: Build OpenSSL .so (arm64-v8a, unstripped)
+        env:
+          OPT_LEVEL: ${{ inputs.opt_level }}
+          DISABLE_ASM: ${{ inputs.disable_asm && '1' || '0' }}
+          KEEP_DEBUG_INFO: '1'
+        run: |
+          sed -i 's/\r$//' ./build_openssl_111l.sh
+          chmod +x ./build_openssl_111l.sh
+          bash ./build_openssl_111l.sh \
+            "${{ inputs.android_api }}" \
+            "${{ inputs.openssl_version }}" \
+            "${{ inputs.openssl_tag }}" \
+            "${{ steps.ndk.outputs.path }}"
+
+      - name: Verify version & symbols for IDA / Diaphora
+        run: |
+          export PATH="${{ steps.ndk.outputs.path }}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          LIB_DIR="Library/openssl/arm64-v8a/lib"
+          echo "=== Version string check ==="
+          llvm-strings "${LIB_DIR}/libcrypto.so" | grep -m 5 "OpenSSL 1.1.1" || true
+          echo "=== Total FUNC symbols ==="
+          for so in "${LIB_DIR}/libssl.so" "${LIB_DIR}/libcrypto.so"; do
+            echo -n "${so} total FUNC symbols: "
+            llvm-readelf -sW "$so" | awk '$4 == "FUNC" {c++} END {print c+0}'
+          done
+
+      - name: Package output
+        run: |
+          mkdir -p dist
+          tar -zcf "dist/OpenSSL_${{ inputs.openssl_version }}_arm64-v8a_so_unstripped.tar.gz" Library
+          cp Library/openssl/arm64-v8a/lib/libssl.so dist/
+          cp Library/openssl/arm64-v8a/lib/libcrypto.so dist/
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openssl-${{ inputs.openssl_version }}-arm64-v8a-so-unstripped
+          path: dist/*
+
+      - name: Upload to GitHub Releases
+        if: ${{ inputs.create_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: openssl-${{ inputs.openssl_version }}-arm64-so
+          name: OpenSSL ${{ inputs.openssl_version }} arm64-v8a (.so, unstripped)
+          files: dist/*
+          body: |
+            OpenSSL **${{ inputs.openssl_version }}** (`${{ inputs.openssl_tag }}`) biên dịch riêng cho **arm64-v8a** dạng shared library (`.so`), giữ nguyên debug info (`-g`) và toàn bộ symbol (không strip, không ẩn visibility) để dùng làm file đối chiếu trong IDA Pro / Diaphora.
+            - API Level: `${{ inputs.android_api }}`
+            - Optimization: `${{ inputs.opt_level }}`
+            - `no-asm`: `${{ inputs.disable_asm }}`
+            - Files: `libssl.so`, `libcrypto.so`, và gói `OpenSSL_${{ inputs.openssl_version }}_arm64-v8a_so_unstripped.tar.gz` (gồm cả `include/`).
